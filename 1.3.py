@@ -7,22 +7,28 @@
 # pip3 install adafruit-circuitpython-dht
 # pip3 install RPLCD
 
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
 try:
     import RPi.GPIO as GPIO
     import board
     import adafruit_dht
     from RPLCD.i2c import CharLCD
+    from servo_control import ServoMotor
 except (RuntimeError, ImportError):
     import mock_gpio as GPIO
     import mock_board as board
     import mock_adafruit_dht as adafruit_dht
     from mock_rplcd import CharLCD
+    from mock_servo_control import ServoMotor
 import time
 import threading
 import csv
 import os
 import json
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 from datetime import datetime
 
 # =============================
@@ -96,6 +102,14 @@ def toggle_dehumidifier():
     dehumidifier_on = not dehumidifier_on
     return jsonify({"dehumidifier_on": dehumidifier_on})
 
+@app.route('/api/servo', methods=['POST'])
+def set_servo():
+    """Sets the servo angle."""
+    angle = request.json.get('angle')
+    if angle is not None:
+        servo.set_angle(angle)
+    return jsonify({"servo_angle": angle})
+
 @app.route('/')
 def index():
     """Serves the main HTML page."""
@@ -108,6 +122,7 @@ cols=20, rows=4, dotsize=8)
 # Pin definitions (BCM numbering)
 # =============================
 DHT_PIN = board.D4 # DHT sensor data pin connected to GPIO 4
+SERVO_PIN = 18
 FAN_PIN = 17
 DEHUMIDIFIER_PIN = 27
 FAN_PIN_2 = 22
@@ -140,10 +155,10 @@ RELAY_ACTIVE_LOW = False
 # Curing stages configuration
 # =============================
 CURING_STAGES = {
-    "YELLOWING": {"min_temp": 27.0, "max_temp": 40.0, "humidity": 85.0, "ramp_fan_on": False},
-    "LEAF_DRYING": {"min_temp": 45.0, "max_temp": 55.0, "humidity": 70.0, "ramp_fan_on": True},
-    "MIDRIB_DRYING": {"min_temp": 60.0, "max_temp": 70.0, "humidity": 50.0, "ramp_fan_on": True},
-    "ORDERING": {"min_temp": 23.0, "max_temp": 27.0, "humidity": 80.0, "ramp_fan_on": False},
+    "YELLOWING": {"min_temp": 27.0, "max_temp": 40.0, "humidity": 85.0, "ramp_fan_on": False, "servo_angle": 0},
+    "LEAF_DRYING": {"min_temp": 45.0, "max_temp": 55.0, "humidity": 70.0, "ramp_fan_on": True, "servo_angle": 45},
+    "MIDRIB_DRYING": {"min_temp": 60.0, "max_temp": 70.0, "humidity": 50.0, "ramp_fan_on": True, "servo_angle": 90},
+    "ORDERING": {"min_temp": 23.0, "max_temp": 27.0, "humidity": 80.0, "ramp_fan_on": False, "servo_angle": 180},
 }
 
 # =============================
@@ -178,6 +193,7 @@ def load_state():
 # =============================
 # State variables
 # =============================
+servo = ServoMotor(SERVO_PIN)
 current_mode = "AUTO" # "AUTO" or "MANUAL"
 current_stage_index = 0
 stage_start_time = 0
@@ -195,6 +211,7 @@ humidity = 0.0
 def setup_gpio():
     """Sets up the GPIO pins."""
     GPIO.setmode(GPIO.BCM)
+    GPIO.setup(SERVO_PIN, GPIO.OUT)
     GPIO.setup(FAN_PIN, GPIO.OUT)
     GPIO.setup(DEHUMIDIFIER_PIN, GPIO.OUT)
     GPIO.setup(FAN_PIN_2, GPIO.OUT)
@@ -481,6 +498,9 @@ def main():
                     # Update relays (fan, dehumidifier)
                     update_relays(dehumidifier_on, fan_on)
 
+                    # Update servo angle
+                    servo.set_angle(setpoints["servo_angle"])
+
                     # Update LED indicators
                     update_leds(stage_name, current_mode)
 
@@ -506,6 +526,7 @@ def main():
     finally:
         save_state() # Save state on exit
         lcd.clear()
+        servo.cleanup()
         GPIO.cleanup()
 
 # =============================

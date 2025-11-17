@@ -67,6 +67,18 @@
                 <button id="toggle-dehumidifier" class="btn btn-warning" disabled><i class="fas fa-tint"></i> Toggle Dehumidifier</button>
             </div>
         </div>
+
+        <div class="card mt-4 animate__animated animate__fadeInUp">
+            <div class="card-header">
+                <h4><i class="fas fa-fan"></i> Servo Control</h4>
+            </div>
+            <div class="card-body controls">
+                <button class="btn btn-success" onclick="setServoAngle(0)">0°</button>
+                <button class="btn btn-success" onclick="setServoAngle(45)">45°</button>
+                <button class="btn btn-success" onclick="setServoAngle(90)">90°</button>
+                <button class="btn btn-success" onclick="setServoAngle(180)">180°</button>
+            </div>
+        </div>
     </div>
     <!-- Bootstrap JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
