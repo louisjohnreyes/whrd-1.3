@@ -7,22 +7,34 @@
 # pip3 install adafruit-circuitpython-dht
 # pip3 install RPLCD
 
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+
+# Check for servo_control.py
+if not os.path.exists("servo_control.py"):
+    print("ERROR: `servo_control.py` not found.")
+    print("Please ensure all project files are in the same directory.")
+    sys.exit(1)
+
 try:
     import RPi.GPIO as GPIO
     import board
     import adafruit_dht
     from RPLCD.i2c import CharLCD
+    from servo_control import ServoMotor
 except (RuntimeError, ImportError):
     import mock_gpio as GPIO
     import mock_board as board
     import mock_adafruit_dht as adafruit_dht
     from mock_rplcd import CharLCD
+    from mock_servo_control import ServoMotor
 import time
 import threading
 import csv
 import os
 import json
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 from datetime import datetime
 
 # =============================
@@ -96,18 +108,33 @@ def toggle_dehumidifier():
     dehumidifier_on = not dehumidifier_on
     return jsonify({"dehumidifier_on": dehumidifier_on})
 
+@app.route('/api/servo', methods=['POST'])
+def set_servo():
+    """Sets the servo angle."""
+    angle = request.json.get('angle')
+    if angle is not None:
+        servo.set_angle(angle)
+    return jsonify({"servo_angle": angle})
+
 @app.route('/')
 def index():
     """Serves the main HTML page."""
     return render_template('index.html')
 
-lcd = CharLCD(i2c_expander='PCF8574', address=0x27, port=1,
-cols=20, rows=4, dotsize=8)
+try:
+    lcd = CharLCD(i2c_expander='PCF8574', address=0x27, port=1,
+                  cols=20, rows=4, dotsize=8)
+    lcd.clear()
+except OSError as e:
+    print(f"Failed to initialize LCD: {e}")
+    print("Continuing without LCD support.")
+    lcd = None
 
 # =============================
 # Pin definitions (BCM numbering)
 # =============================
 DHT_PIN = board.D4 # DHT sensor data pin connected to GPIO 4
+SERVO_PIN = 18
 FAN_PIN = 17
 DEHUMIDIFIER_PIN = 27
 FAN_PIN_2 = 22
@@ -140,10 +167,10 @@ RELAY_ACTIVE_LOW = False
 # Curing stages configuration
 # =============================
 CURING_STAGES = {
-    "YELLOWING": {"min_temp": 27.0, "max_temp": 40.0, "humidity": 85.0, "ramp_fan_on": False},
-    "LEAF_DRYING": {"min_temp": 45.0, "max_temp": 55.0, "humidity": 70.0, "ramp_fan_on": True},
-    "MIDRIB_DRYING": {"min_temp": 60.0, "max_temp": 70.0, "humidity": 50.0, "ramp_fan_on": True},
-    "ORDERING": {"min_temp": 23.0, "max_temp": 27.0, "humidity": 80.0, "ramp_fan_on": False},
+    "YELLOWING": {"min_temp": 27.0, "max_temp": 40.0, "humidity": 85.0, "ramp_fan_on": False, "servo_angle": 0},
+    "LEAF_DRYING": {"min_temp": 45.0, "max_temp": 55.0, "humidity": 70.0, "ramp_fan_on": True, "servo_angle": 45},
+    "MIDRIB_DRYING": {"min_temp": 60.0, "max_temp": 70.0, "humidity": 50.0, "ramp_fan_on": True, "servo_angle": 90},
+    "ORDERING": {"min_temp": 23.0, "max_temp": 27.0, "humidity": 80.0, "ramp_fan_on": False, "servo_angle": 180},
 }
 
 # =============================
@@ -178,6 +205,7 @@ def load_state():
 # =============================
 # State variables
 # =============================
+servo = ServoMotor(SERVO_PIN)
 current_mode = "AUTO" # "AUTO" or "MANUAL"
 current_stage_index = 0
 stage_start_time = 0
@@ -195,6 +223,7 @@ humidity = 0.0
 def setup_gpio():
     """Sets up the GPIO pins."""
     GPIO.setmode(GPIO.BCM)
+    GPIO.setup(SERVO_PIN, GPIO.OUT)
     GPIO.setup(FAN_PIN, GPIO.OUT)
     GPIO.setup(DEHUMIDIFIER_PIN, GPIO.OUT)
     GPIO.setup(FAN_PIN_2, GPIO.OUT)
@@ -323,6 +352,9 @@ def update_leds(stage_name, mode):
 
 def update_lcd(temp, hum, stage, mode, fan_on, dehum_on):
     """Formats and writes the current status to the LCD screen."""
+    if lcd is None:
+        return
+
     lcd.home()
 
     # Line 1: Temperature and Mode
@@ -354,19 +386,21 @@ def main():
 
     setup_gpio()
 
-    # Splash screen
-    lcd.clear()
-    lcd.write_string("Tobacco Curing Sys")
-    lcd.crlf()
-    lcd.write_string("Initializing...")
-    time.sleep(3)
-    lcd.clear()
+    if lcd:
+        # Splash screen
+        lcd.clear()
+        lcd.write_string("Tobacco Curing Sys")
+        lcd.crlf()
+        lcd.write_string("Initializing...")
+        time.sleep(3)
+        lcd.clear()
 
     dht_device = adafruit_dht.DHT22(DHT_PIN)
 
     # Perform an initial sensor reading to ensure we start with valid data
     print("Getting initial sensor reading...")
-    lcd.write_string("Reading sensor...")
+    if lcd:
+        lcd.write_string("Reading sensor...")
     temperature = None
     while temperature is None:
         try:
@@ -374,23 +408,26 @@ def main():
             humidity = dht_device.humidity
             if temperature is None:
                 print("Failed to get initial DHT22 reading, retrying...")
-                lcd.clear()
-                lcd.write_string("Sensor fail!")
-                lcd.crlf()
-                lcd.write_string("Retrying...")
+                if lcd:
+                    lcd.clear()
+                    lcd.write_string("Sensor fail!")
+                    lcd.crlf()
+                    lcd.write_string("Retrying...")
                 time.sleep(2)
         except RuntimeError as error:
             print(f"Initial sensor read error: {error.args[0]}. Retrying...")
-            lcd.clear()
-            lcd.write_string("Sensor error!")
-            lcd.crlf()
-            lcd.write_string("Retrying...")
+            if lcd:
+                lcd.clear()
+                lcd.write_string("Sensor error!")
+                lcd.crlf()
+                lcd.write_string("Retrying...")
             time.sleep(2)
     print(f"Initial reading: Temp={temperature:.1f}C, Hum={humidity:.1f}%")
-    lcd.clear()
-    lcd.write_string("Sensor OK!")
-    time.sleep(2)
-    lcd.clear()
+    if lcd:
+        lcd.clear()
+        lcd.write_string("Sensor OK!")
+        time.sleep(2)
+        lcd.clear()
 
     stage_keys = list(CURING_STAGES.keys())
     last_mode_press = 0
@@ -481,6 +518,9 @@ def main():
                     # Update relays (fan, dehumidifier)
                     update_relays(dehumidifier_on, fan_on)
 
+                    # Update servo angle
+                    servo.set_angle(setpoints["servo_angle"])
+
                     # Update LED indicators
                     update_leds(stage_name, current_mode)
 
@@ -505,7 +545,9 @@ def main():
             time.sleep(0.5)
     finally:
         save_state() # Save state on exit
-        lcd.clear()
+        if lcd:
+            lcd.clear()
+        servo.cleanup()
         GPIO.cleanup()
 
 # =============================
