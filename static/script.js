@@ -57,3 +57,14 @@ document.getElementById('toggle-dehumidifier').addEventListener('click', () => {
 
 setInterval(updateStatus, 2000);
 updateStatus();
+
+function setServoAngle(angle) {
+    fetch('/api/servo', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ angle: angle })
+    })
+    .then(() => updateStatus());
+}
