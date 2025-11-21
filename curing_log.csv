@@ -86129,3 +86129,8 @@ timestamp,temperature,humidity,stage,mode,heater_on,fan_on,dehumidifier_on,alarm
 1763367218.5220032,26.4,91.4,LEAF_DRYING,MANUAL,False,False,False,False,True
 1763367219.416047,26.4,91.4,LEAF_DRYING,MANUAL,False,False,False,False,True
 1763367220.5793352,26.4,91.4,LEAF_DRYING,MANUAL,False,False,False,False,True
+1763704454.6402128,25.0,60.0,LEAF_DRYING,MANUAL,False,False,False,False,True
+1763704455.1408734,25.0,60.0,LEAF_DRYING,MANUAL,False,False,False,False,True
+1763704455.6415627,25.0,60.0,LEAF_DRYING,MANUAL,False,False,False,False,True
+1763704456.142321,25.0,60.0,LEAF_DRYING,MANUAL,False,False,False,False,True
+1763704456.64316,25.0,60.0,LEAF_DRYING,MANUAL,False,False,False,False,True

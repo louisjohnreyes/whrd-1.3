@@ -12,11 +12,13 @@ try:
     import board
     import adafruit_dht
     from RPLCD.i2c import CharLCD
+    from gpiozero import Servo
 except (RuntimeError, ImportError):
     import mock_gpio as GPIO
     import mock_board as board
     import mock_adafruit_dht as adafruit_dht
     from mock_rplcd import CharLCD
+    from mock_servo_control import Servo
 import time
 import threading
 import csv
@@ -63,9 +65,25 @@ def get_status():
         "buzzer_on": buzzer_on,
         "remaining_seconds": remaining_seconds,
         "uptime": uptime,
-        "current_time": current_time
+        "current_time": current_time,
+        "servo_angle": servo_angle
     }
     return jsonify(status)
+
+
+@app.route('/api/servo', methods=['POST'])
+def toggle_servo():
+    """Toggles the servo motor angle."""
+    global servo_angle
+    if servo_angle == 0:
+        servo_angle = 45
+    elif servo_angle == 45:
+        servo_angle = 90
+    elif servo_angle == 90:
+        servo_angle = 180
+    else:
+        servo_angle = 0
+    return jsonify({"servo_angle": servo_angle})
 
 
 @app.route('/api/mode', methods=['POST'])
@@ -119,6 +137,10 @@ MODE_BUTTON_PIN = 5
 STAGE_BUTTON_PIN = 6
 FAN_BUTTON_PIN = 13
 DEHUMIDIFIER_BUTTON_PIN = 19
+SERVO_BUTTON_PIN = 10
+
+# Servo motor definitions
+SERVO_PIN = 18
 
 # LED Indicator definitions
 YELLOWING_LED_PIN = 16
@@ -158,13 +180,14 @@ def save_state():
         "current_stage_index": current_stage_index,
         "auto_target_temp": auto_target_temp,
         "stage_start_time": stage_start_time,
+        "servo_angle": servo_angle,
     }
     with open(STATE_FILE, "w") as f:
         json.dump(state, f)
 
 def load_state():
     """Loads the state from a file."""
-    global current_mode, current_stage_index, auto_target_temp, stage_start_time
+    global current_mode, current_stage_index, auto_target_temp, stage_start_time, servo_angle
     try:
         with open(STATE_FILE, "r") as f:
             state = json.load(f)
@@ -172,6 +195,7 @@ def load_state():
             current_stage_index = state.get("current_stage_index", 0)
             auto_target_temp = state.get("auto_target_temp", 0.0)
             stage_start_time = state.get("stage_start_time", time.time())
+            servo_angle = state.get("servo_angle", 0)
     except FileNotFoundError:
         pass # No state file yet, start with defaults
 
@@ -188,6 +212,7 @@ dehumidifier_on = False
 buzzer_on = False
 temperature = 0.0
 humidity = 0.0
+servo_angle = 0
 
 # =============================
 # GPIO Setup
@@ -204,9 +229,15 @@ def setup_gpio():
     GPIO.setup(STAGE_BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
     GPIO.setup(FAN_BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
     GPIO.setup(DEHUMIDIFIER_BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+    GPIO.setup(SERVO_BUTTON_PIN, GPIO.IN, pull_up_down=GPIO.PUD_UP)
+
+    # Servo pin
+    servo = Servo(SERVO_PIN)
+    servo.value = -1  # 0 degrees
 
     # Output pins for LEDs
     GPIO.setup(YELLOWING_LED_PIN, GPIO.OUT)
+    return servo
     GPIO.setup(LEAF_DRYING_LED_PIN, GPIO.OUT)
     GPIO.setup(MIDRIB_DRYING_LED_PIN, GPIO.OUT)
     GPIO.setup(ORDERING_LED_PIN, GPIO.OUT)
@@ -350,9 +381,9 @@ def update_lcd(temp, hum, stage, mode, fan_on, dehum_on):
 # =============================
 def main():
     """Main loop for the tobacco curing controller."""
-    global current_mode, current_stage_index, stage_start_time, fan_on, dehumidifier_on, buzzer_on, temperature, humidity, stage_start_temp, auto_target_temp
+    global current_mode, current_stage_index, stage_start_time, fan_on, dehumidifier_on, buzzer_on, temperature, humidity, stage_start_temp, auto_target_temp, servo_angle
 
-    setup_gpio()
+    servo = setup_gpio()
 
     # Splash screen
     lcd.clear()
@@ -397,6 +428,7 @@ def main():
     last_stage_press = 0
     last_fan_press = 0
     last_dehumidifier_press = 0
+    last_servo_press = 0
 
     load_state() # Load the last saved state
 
@@ -414,6 +446,19 @@ def main():
             stage_button_pressed = not GPIO.input(STAGE_BUTTON_PIN)
             fan_button_pressed = not GPIO.input(FAN_BUTTON_PIN)
             dehumidifier_button_pressed = not GPIO.input(DEHUMIDIFIER_BUTTON_PIN)
+            servo_button_pressed = not GPIO.input(SERVO_BUTTON_PIN)
+
+            # Servo motor control
+            if servo_button_pressed and (time.time() - last_servo_press > 0.2):
+                last_servo_press = time.time()
+                if servo_angle == 0:
+                    servo_angle = 45
+                elif servo_angle == 45:
+                    servo_angle = 90
+                elif servo_angle == 90:
+                    servo_angle = 180
+                else:
+                    servo_angle = 0
 
             # Mode switching
             if mode_button_pressed and (time.time() - last_mode_press > 0.2):
@@ -483,6 +528,16 @@ def main():
 
                     # Update LED indicators
                     update_leds(stage_name, current_mode)
+
+                    # Servo motor angle
+                    if servo_angle == 0:
+                        servo.value = -1
+                    elif servo_angle == 45:
+                        servo.value = -0.5
+                    elif servo_angle == 90:
+                        servo.value = 0
+                    elif servo_angle == 180:
+                        servo.value = 1
 
                     # Temperature alarm
                     buzzer_on = not (setpoints["min_temp"] <= temperature <= setpoints["max_temp"])
